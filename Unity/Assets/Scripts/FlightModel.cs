@@ -25,10 +25,16 @@ namespace Skyrage
         public float Bank { get; private set; }
         public bool Piloting { get; private set; }
         public bool Breached { get; private set; }
-        public float Countdown { get; private set; }
+        // The warning, impact and flyby use one clock. An idle encounter has no clock.
+        double encounter = -1;
+        public float Countdown => encounter < 0 ? 0 : (float)Math.Max(0, Warning - encounter);
+        public float EncounterTime => (float)encounter;
+        public bool ShowRival => encounter >= 0 && encounter < 16;
+        public bool CanRepair => Breached && !Falling && !Inside(X, Z, TableX, 0, TableHalfX, TableHalfZ);
+        public bool OverGap => Breached && X > BayStart && Math.Abs(Z) < BayHalfLength;
         public float FallTime { get; private set; }
         public bool Falling => FallTime > 0;
-        public bool NearHelm => !Falling && Math.Abs(X) < 1.1f && Z > HelmZ - 1.75f;
+        public bool NearHelm => !Falling && Math.Abs(X) <= .85f && Z > HelmZ - 1.75f && Z < HelmZ;
 
         public bool ToggleHelm()
         {
@@ -41,16 +47,15 @@ namespace Skyrage
 
         public bool StartEncounter()
         {
-            if (Breached || Countdown > 0) return false;
-            Countdown = Warning;
+            if (encounter >= 0) return false;
+            encounter = 0;
             return true;
         }
 
         public bool Repair()
         {
-            if (!Breached || Falling) return false;
-            // Do not materialize the table around a player at the edge.
-            if (Inside(X, Z, TableX, 0, TableHalfX, TableHalfZ)) return false;
+            if (!CanRepair) return false;
+            encounter = -1;
             Breached = false;
             return true;
         }
@@ -93,15 +98,23 @@ namespace Skyrage
                     Speed = Clamp(Speed + forward * 7 * dt, 0, 26);
                     Altitude = Clamp(Altitude + lift * 14 * dt, MinAltitude, MaxAltitude);
                 }
-                Heading = (Heading + turn * 36 * dt + 360) % 360;
+                if (turn != 0)
+                {
+                    Heading = (Heading + turn * 36 * dt) % 360;
+                    if (Heading < 0) Heading += 360;
+                }
                 Bank += (-turn * 6 - Bank) * (3 * dt);
                 double radians = Heading * Math.PI / 180;
                 East = Wrap(East + Speed * dt * (float)Math.Sin(radians));
                 North = Wrap(North + Speed * dt * (float)Math.Cos(radians));
-                if (Countdown > 0)
+                if (encounter >= 0 && encounter < 16)
                 {
-                    Countdown = Math.Max(0, Countdown - dt);
-                    if (Countdown < .0001f) { Countdown = 0; Breached = true; }
+                    encounter += dt;
+                    if (!Breached && encounter >= Warning - .000001)
+                    {
+                        encounter = Math.Max(Warning, encounter);
+                        Breached = true;
+                    }
                 }
 
                 if (Piloting) continue;
@@ -113,13 +126,14 @@ namespace Skyrage
                         X = 0;
                         Z = -3.8f;
                         FallTime = 0;
-                        return;
+                        // Finish the flight step without walking on the old input after respawn.
+                        dx = dz = 0;
                     }
                     continue;
                 }
                 if (!Blocked(X + dx * dt * 3.4f, Z)) X += dx * dt * 3.4f;
                 if (!Blocked(X, Z + dz * dt * 3.4f)) Z += dz * dt * 3.4f;
-                if (Breached && X > BayStart && Math.Abs(Z) < BayHalfLength) FallTime = dt;
+                if (OverGap) FallTime = dt;
             }
         }
     }

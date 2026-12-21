@@ -7,12 +7,12 @@ namespace Skyrage
     public sealed class SkyFlight : MonoBehaviour
     {
         [SerializeField] Shader cabinShader = null;
-        readonly FlightModel flight = new FlightModel();
+        FlightModel flight = new FlightModel();
         CabinArt art;
         Transform ship;
         Camera view;
         CabinSound soundscape;
-        float yaw, pitch, clock, encounterTime = -1, shake;
+        float yaw, pitch, clock, shake;
         bool started, paused, exterior, wasFalling;
         GUIStyle small, title, accent;
 
@@ -72,7 +72,7 @@ namespace Skyrage
 
         void Update()
         {
-            float dt = Mathf.Min(.1f, Time.deltaTime);
+            float dt = Mathf.Min(1f, Time.deltaTime);
             if (!started)
             {
                 if (Input.GetKeyDown(KeyCode.Return) || Input.GetMouseButtonDown(0))
@@ -99,26 +99,26 @@ namespace Skyrage
             if (Input.GetKeyDown(KeyCode.V) && !flight.Falling) exterior = !exterior;
             if (!exterior)
             {
-                yaw += Input.GetAxisRaw("Mouse X") * 2.1f;
+                yaw = (yaw + Input.GetAxisRaw("Mouse X") * 2.1f) % 360;
                 pitch = Mathf.Clamp(pitch - Input.GetAxisRaw("Mouse Y") * 2.1f, -82, 83);
                 if (Input.GetKeyDown(KeyCode.E) && flight.ToggleHelm()) yaw = pitch = 0;
-                if (Input.GetKeyDown(KeyCode.F))
+                if (Input.GetKeyDown(KeyCode.F) && !flight.Falling)
                 {
                     yaw = Mathf.Atan2(FlightModel.HalfWidth - flight.X, -flight.Z) * Mathf.Rad2Deg;
                     pitch = 9;
                 }
             }
-            if (Input.GetKeyDown(KeyCode.B) && flight.StartEncounter()) encounterTime = 0;
-            if (Input.GetKeyDown(KeyCode.R) && flight.Repair())
-            {
-                encounterTime = -1;
-                shake = 0;
-            }
-            if (encounterTime >= 0) encounterTime += dt;
+            if (Input.GetKeyDown(KeyCode.B)) flight.StartEncounter();
+            if (Input.GetKeyDown(KeyCode.R) && flight.Repair()) shake = 0;
+            Advance(dt, exterior ? 0 : Key(KeyCode.D) - Key(KeyCode.A),
+                        exterior ? 0 : Key(KeyCode.W) - Key(KeyCode.S),
+                        exterior ? 0 : Key(KeyCode.Space) - Key(KeyCode.LeftControl));
+        }
+
+        void Advance(float dt, float lateral, float forward, float lift)
+        {
             bool intact = !flight.Breached;
-            flight.Step(dt, exterior ? 0 : Key(KeyCode.D) - Key(KeyCode.A),
-                            exterior ? 0 : Key(KeyCode.W) - Key(KeyCode.S),
-                            exterior ? 0 : Key(KeyCode.Space) - Key(KeyCode.LeftControl), yaw);
+            flight.Step(dt, lateral, forward, lift, yaw);
             if (intact && flight.Breached)
             {
                 shake = .48f;
@@ -135,15 +135,16 @@ namespace Skyrage
             ship.localRotation = Quaternion.Euler(.55f * Mathf.Sin(clock), flight.Heading,
                                                   flight.Bank + .9f * Mathf.Sin(clock * .65f));
             art.MoveSky(flight);
-            art.ShowDamage(flight.Breached, Mathf.Max(0, encounterTime - FlightModel.Warning));
+            art.ShowDamage(flight.Breached, Mathf.Max(0, flight.EncounterTime - FlightModel.Warning));
             art.Wheel.localRotation = Quaternion.Euler(0, 0, flight.Bank * 13);
             art.Lamp.localRotation = Quaternion.Euler(0, 0, -flight.Bank * 1.35f + 3 * Mathf.Sin(clock));
             art.Propeller.Rotate(0, 0, dt * (90 + 29 * flight.Speed));
-            art.Rival.gameObject.SetActive(encounterTime >= 0 && encounterTime < 16);
+            art.Rival.gameObject.SetActive(flight.ShowRival);
             if (art.Rival.gameObject.activeSelf)
             {
-                float t = encounterTime - FlightModel.Warning;
-                art.Rival.position = ship.TransformPoint(17 + t * t * 1.65f, -2 + Mathf.Sin(t), 1 + t * 3);
+                float t = flight.EncounterTime - FlightModel.Warning;
+                // Leave clearance for the 18 m observation orbit and the rival envelope.
+                art.Rival.position = ship.TransformPoint(26 + t * t * 1.65f, -2 + Mathf.Sin(t), 1 + t * 3);
                 art.Rival.rotation = ship.rotation * Quaternion.Euler(0, 16, -4);
             }
             shake = Mathf.Max(0, shake - dt);
@@ -186,7 +187,7 @@ namespace Skyrage
                 accent = Style(19, new Color(1, .78f, .31f));
                 title = Style(44, Color.white);
             }
-            float s = Mathf.Min(Screen.width / 1100f, Screen.height / 640f);
+            float s = Mathf.Max(.01f, Mathf.Min(Screen.width / 1100f, Screen.height / 640f));
             Matrix4x4 previous = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
             float w = Screen.width / s, h = Screen.height / s;
@@ -199,23 +200,75 @@ namespace Skyrage
             }
             else
             {
-                if (!exterior) GUI.DrawTexture(new Rect(w / 2 - 2, h / 2 - 2, 4, 4), Texture2D.whiteTexture);
+                if (!exterior && !flight.Falling) GUI.DrawTexture(new Rect(w / 2 - 2, h / 2 - 2, 4, 4), Texture2D.whiteTexture);
                 Panel(new Rect(24, 22, 365, 76));
                 GUI.Label(new Rect(39, 31, 350, 28), exterior ? "EXTERIOR" : flight.Piloting ? "HELM" : "AUTO   /   CABIN", accent);
                 GUI.Label(new Rect(39, 61, 350, 28), $"{flight.Altitude:0} m     {flight.Speed:0.0} m/s     HDG  {Mathf.RoundToInt(flight.Heading)%360:000}", small);
                 string status = flight.Falling ? "OVERBOARD  /  Returning to cabin"
                     : flight.Countdown > 0 ? $"STARBOARD   /   Impact in {flight.Countdown:0.0}s"
+                    : flight.Breached && !flight.CanRepair ? "Move away from the edge to restore the table"
                     : flight.Breached ? "DECK OPEN   /   R  Restore section"
                     : flight.Piloting ? "E  Release helm  /  Hold course"
                     : flight.NearHelm ? "E  Take helm" : "Walk forward to the wheel";
                 if (exterior && flight.Countdown == 0 && !flight.Breached) status = "V  Return to cabin";
                 Panel(new Rect(24, h - 90, 890, 69));
                 GUI.Label(new Rect(39, h - 83, 750, 28), status, accent);
-                string controls = exterior ? "Orbit camera" : flight.Piloting ? "W/S  Speed    A/D  Turn    Space/Ctrl  Altitude    E  Exit    F  Window" : "WASD  Walk    Mouse  Look    F  Face window";
-                GUI.Label(new Rect(39, h - 55, 875, 27), controls + "     B  Flyby     V  View     Esc  Pause", small);
+                string controls = exterior ? "Orbit camera"
+                    : flight.Piloting ? "W/S  Speed    A/D  Turn    Space/Ctrl  Altitude    E  Exit    F  Window"
+                    : "WASD  Walk    Mouse  Look    F  Face window";
+                if (!flight.Breached && !flight.ShowRival) controls += "     B  Flyby";
+                if (!flight.Falling) controls += "     V  View";
+                GUI.Label(new Rect(39, h - 55, 875, 27), controls + "     Esc  Pause", small);
             }
             GUI.matrix = previous;
         }
+
+#if UNITY_EDITOR
+        // Run only on the title screen, before taking control of the ship.
+        [ContextMenu("Check flight scene")]
+        void CheckFlightScene()
+        {
+            if (!Application.isPlaying || started || !view || !enabled)
+            {
+                Debug.LogWarning("Start Play and run this check before boarding.");
+                return;
+            }
+
+            void Require(bool condition, string label)
+            {
+                if (!condition) throw new System.InvalidOperationException("Flight check: " + label);
+            }
+
+            var kettle = art.Bay.Find("Red kettle");
+            var bulb = art.Lamp.GetComponentInChildren<Light>(true);
+            var debris = ship.Find("Debris");
+            Require(cabinShader.isSupported && view.isActiveAndEnabled, "URP shader or camera");
+            Require(kettle && bulb && debris, "Missing scene objects");
+            Require(soundscape.GetComponents<AudioSource>().Length == 3, "Sound channels");
+            var original = flight;
+            flight = new FlightModel();
+            try
+            {
+                Require(flight.StartEncounter(), "Cannot start encounter");
+                for (int i = 0; i < 120; i++) Advance(1f / 60, 0, 0, 0);
+                Require(art.Rival.gameObject.activeInHierarchy && bulb.isActiveAndEnabled, "Approach");
+                for (int i = 0; i < 60; i++) Advance(1f / 60, 0, 0, 0);
+                Require(flight.Breached && !kettle.gameObject.activeInHierarchy
+                    && !bulb.isActiveAndEnabled && debris.gameObject.activeInHierarchy, "Impact");
+                Require(flight.Repair(), "Cannot repair");
+                Pose(0);
+                Require(kettle.gameObject.activeInHierarchy && bulb.isActiveAndEnabled
+                    && !debris.gameObject.activeInHierarchy && !art.Rival.gameObject.activeInHierarchy, "Restore");
+            }
+            finally
+            {
+                flight = original;
+                shake = 0;
+                Pose(0);
+            }
+            Debug.Log("SKYRAGE: flight scene check passed.");
+        }
+#endif
 
         void OnDestroy()
         {

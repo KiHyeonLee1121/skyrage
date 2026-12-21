@@ -76,3 +76,54 @@ bridge.ToggleHelm();
 bridge.Step(1, 0, -1, 0, 0);
 bridge.Step(.5f, 0, 1, 0, 90);
 Check(bridge.Falling, "Walking forward toward the broken window drops through deck");
+
+var recovery = new FlightModel();
+var reference = new FlightModel();
+recovery.StartEncounter();
+for (int i = 0; i < 3; ++i)
+{
+    recovery.Step(1, 0, 0, 0, 0);
+    reference.Step(1, 0, 0, 0, 0);
+}
+recovery.Step(1, 0, 1, 0, 0);
+recovery.Step(1, 1, 0, 0, 0);
+recovery.Step(1, 0, 0, 0, 0);
+for (int i = 0; i < 3; i++) reference.Step(1, 0, 0, 0, 0);
+Check(!recovery.Falling && Math.Abs(recovery.North - reference.North) < .001f,
+    "Respawning cannot lose the remaining flight time in a frame");
+
+var beside = new FlightModel();
+beside.Step(1, 0, 1, 0, 0);
+beside.Step(.64f, 0, 1, 0, 0);
+beside.Step(.28f, 1, 0, 0, 0);
+beside.Step(1, 0, 1, 0, 0);
+Check(!beside.ToggleHelm(), "No snapping through the wheel from the side");
+
+foreach (int fps in new[] { 20, 30, 60, 120, 144 })
+{
+    var timed = new FlightModel();
+    timed.StartEncounter();
+    float dt = 1f / fps;
+    for (int i = 1; i < fps * 3; i++) timed.Step(dt, 0, 0, 0, 0);
+    if (timed.Breached || !timed.ShowRival) throw new Exception("Early impact");
+    timed.Step(dt, 0, 0, 0, 0);
+    Check(timed.Breached && timed.Countdown == 0 && timed.ShowRival, $"Impact at three seconds ({fps} fps)");
+    for (int i = 0; i < 14; i++) timed.Step(1, 0, 0, 0, 0);
+    if (timed.ShowRival || !timed.Breached || !timed.Repair() || timed.EncounterTime >= 0)
+        throw new Exception("Unexpected encounter lifecycle");
+}
+
+var edge = new FlightModel();
+edge.Step(1, 0, 1, 0, 0);
+edge.Step(.64f, 0, 1, 0, 0);
+edge.Step(.54f, 1, 0, 0, 0);
+edge.Step(.10f, 0, -1, 0, 0);
+edge.StartEncounter();
+for (int j = 0; j < 3; j++) edge.Step(1, 0, 0, 0, 0);
+Check(edge.Falling && !edge.CanRepair, "Floor removed beneath stationary player");
+var channel = AtWheel();
+channel.Step(.83f, -1, 0, 0, 0);
+channel.ToggleHelm();
+float held = channel.Heading;
+for (int i = 0; i < 300; i++) channel.Step(1, 0, 0, 0, 0);
+Check(channel.Heading == held, "Autopilot preserves exact heading over five minutes");

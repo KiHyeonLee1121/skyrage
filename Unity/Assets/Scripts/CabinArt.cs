@@ -114,7 +114,8 @@ namespace Skyrage
             Floor(Bay, BayStart, HalfWidth, -BayHalfLength, BayHalfLength);
             Window(Bay, 1, 0, 2 * BayHalfLength);
             Table(Bay);
-            Lamp = Group(Bay, "Pendant", 1.55f, 2.81f, .1f);
+            Plant(Bay);
+            Lamp = Group(Bay, "Pendant", 1.55f, 2.81f, -.7f);
             Piece(Lamp, "Cord", Ink, 0, -.2f, 0, .028f, .4f, .028f);
             Piece(Lamp, "Shade", Trim, 0, -.4f, 0, .38f, .09f, .38f);
             Piece(Lamp, "Glass", Gold, 0, -.55f, 0, .22f, .28f, .22f);
@@ -198,7 +199,8 @@ namespace Skyrage
             Piece(p, "Panel", Teal, x, .41f, z, .15f, .88f, length);
             Piece(p, "Sill", Trim, x, .86f, z, .23f, .12f, length);
             Piece(p, "Lintel", Teal, x, 2.63f, z, .15f, .44f, length);
-            Piece(p, "Frame", Trim, x, 1.62f, z, .14f, 1.5f, .092f);
+            // Keep the center of the F-key sightline open during the flyby.
+            if (p != Bay) Piece(p, "Frame", Trim, x, 1.62f, z, .14f, 1.5f, .092f);
         }
 
         void Hull(Transform p)
@@ -244,11 +246,30 @@ namespace Skyrage
             Piece(p, "Table", Wood, TableX, .79f, 0, TableHalfX * 2, .12f, TableHalfZ * 2);
             foreach (int i in new[] {-1, 1})
                 Piece(p, "Trestle", Wood, TableX, .37f, i * .77f, .86f, .74f, .1f);
-            Piece(p, "Red kettle", Red, 1.78f, 1.08f, .28f, .54f, .53f, .54f, oval);
-            Piece(p, "Lid", Red, 1.78f, 1.32f, .28f, .37f, .37f, .065f, disc).localRotation = Quaternion.Euler(90,0,0);
-            Piece(p, "Knob", Ink, 1.78f, 1.38f, .28f, .085f, .08f, .085f);
-            Piece(p, "Spout", Red, 1.78f, 1.15f, .55f, .095f, .1f, .28f).localRotation = Quaternion.Euler(-36,0,0);
+            // Keep the handle, spout and lid attached to the tumbling kettle.
+            var kettle = Group(p, "Red kettle", 1.78f, 1.08f, .28f);
+            Piece(kettle, "Body", Red, 0, 0, 0, .54f, .53f, .54f, oval);
+            Piece(kettle, "Lid", Red, 0, .24f, 0, .37f, .37f, .065f, disc).localRotation = Quaternion.Euler(90, 0, 0);
+            Piece(kettle, "Knob", Ink, 0, .3f, 0, .085f, .08f, .085f);
+            Piece(kettle, "Spout", Red, 0, .07f, .27f, .095f, .1f, .28f).localRotation = Quaternion.Euler(-36, 0, 0);
+            Piece(kettle, "Grip", Red, 0, .04f, -.35f, .05f, .22f, .05f);
+            for (int i = -1; i <= 1; i += 2)
+                Piece(kettle, "Handle", Red, 0, .04f + i * .09f, -.28f, .05f, .05f, .16f);
             Piece(p, "Cup", Ivory, 1.4f, .98f, -.25f, .19f, .19f, .26f, disc).localRotation = Quaternion.Euler(90,0,0);
+        }
+
+        void Plant(Transform parent)
+        {
+            var pot = Group(parent, "Hanging fern", 2.04f, 2.18f, 1.06f);
+            Piece(pot, "Cord", Ink, 0, .38f, 0, .024f, .73f, .024f);
+            Piece(pot, "Enamel", Ivory, 0, 0, 0, .32f, .32f, .27f, disc).localRotation = Quaternion.Euler(90, 0, 0);
+            for (int i = 0; i < 7; i++)
+            {
+                float a = i * 2.4f;
+                Piece(pot, "Leaf", i % 2 == 0 ? "589252" : "89AB48",
+                      .19f * Mathf.Sin(a), .14f + .06f * Mathf.Cos(i), .19f * Mathf.Cos(a),
+                      .18f, .09f, .42f, oval).localRotation = Quaternion.Euler(i * 9 - 22, a * Mathf.Rad2Deg, 0);
+            }
         }
 
         Transform Helm(Transform p)
