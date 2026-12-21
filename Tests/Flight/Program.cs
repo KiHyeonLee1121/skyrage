@@ -1,0 +1,78 @@
+using System;
+using Skyrage;
+
+static void Check(bool ok, string label)
+{
+    if (!ok) throw new Exception(label);
+    Console.WriteLine("PASS  " + label);
+}
+
+static FlightModel AtWheel()
+{
+    var f = new FlightModel();
+    for (int i = 0; i < 3; ++i) f.Step(1, 0, 1, 0, 0);
+    if (!f.ToggleHelm()) throw new Exception("Helm is unreachable");
+    return f;
+}
+
+var ship = new FlightModel();
+Check(!ship.ToggleHelm(), "Cannot take controls remotely");
+ship.Step(1, 0, 1, 0, 0);
+ship.Step(1, 1, 0, 0, 0);
+Check(ship.X > .8f && ship.X < .9f, "Intact table blocks walking");
+Check(ship.StartEncounter() && !ship.StartEncounter(), "Warning cannot stack");
+ship.Step(1, 0, 0, 0, 0);
+ship.Step(1, 0, 0, 0, 0);
+Check(!ship.Breached && !ship.Repair(), "Hull stays intact through warning");
+ship.Step(1, 0, 0, 0, 0);
+Check(ship.Breached && !ship.StartEncounter(), "One breach per encounter");
+ship.Step(.5f, 1, 0, 0, 0);
+Check(ship.Falling && !ship.Repair(), "Lost floor drops player, blocks rebuild");
+ship.Step(1, 0, 0, 0, 0);
+Check(!ship.Falling && ship.Z < -3 && ship.Breached && ship.Repair(), "Respawn on solid deck and repair");
+ship.Step(1, 0, 1, 0, -90);
+Check(ship.X < -0.7f && ship.X > -0.9f, "Look-relative movement stops at bunk");
+ship.Step(1, 0, -1, 0, -90);
+Check(ship.X > 2 && ship.X < FlightModel.HalfWidth, "Outer wall retains player");
+var pilot = AtWheel();
+for (int i = 0; i < 40; i++) pilot.Step(1, 1, 1, 1, 0);
+Check(pilot.Altitude == FlightModel.MaxAltitude && pilot.Speed == 26 && pilot.Bank < -5, "Climb and throttle limits, bank on turn");
+Check(pilot.Heading >= 0 && pilot.Heading < 360 && pilot.X == 0 && pilot.NearHelm, "Crew stays at helm during turns");
+for (int i = 0; i < 60; i++) pilot.Step(1, 0, -1, -1, 0);
+Check(pilot.Altitude == FlightModel.MinAltitude && pilot.Speed == 0, "Descent and stop limits");
+pilot.Step(1, 1, 1, 0, 0);
+float heading = pilot.Heading, speed = pilot.Speed;
+pilot.ToggleHelm();
+pilot.Step(1, 0, -1, 1, 0);
+Check(pilot.Speed == speed && pilot.Heading == heading && pilot.Z < .1f, "Walk away with course and speed held");
+var fast = AtWheel();
+var slow = AtWheel();
+for (int i = 0; i < 240; i++) fast.Step(1f / 120, 1, 1, 1, 0);
+for (int i = 0; i < 40; i++) slow.Step(1f / 20, 1, 1, 1, 0);
+Check(Math.Abs(fast.East - slow.East) < .2 && Math.Abs(fast.Heading - slow.Heading) < .1, "Comparable flight at 20 and 120 fps");
+Check(FlightModel.Wrap(321) == -319 && FlightModel.Wrap(-321) == 319, "World wrap in either direction");
+
+var loop = new FlightModel();
+loop.Step(1, 0, 1, 0, 0);
+for (int i = 0; i < 50; ++i)
+{
+    if (!loop.StartEncounter()) throw new Exception("Trigger locked");
+    for (int t = 0; t < 30; t++) loop.Step(.1f, 0, 0, 0, 0);
+    if (!loop.Breached || loop.Countdown > 0) throw new Exception("Missed breach");
+    loop.Step(.27f, 1, 0, 0, 0);
+    if (loop.Falling || loop.Repair()) throw new Exception("Repaired inside table");
+    loop.Step(.27f, -1, 0, 0, 0);
+    if (!loop.Repair()) throw new Exception("Could not restore");
+    loop.Step(.5f, 1, 0, 0, 0);
+    if (loop.X > .88f || loop.Falling) throw new Exception("Lost collision on restore");
+    loop.Step(loop.X / 3.4f, -1, 0, 0, 0);
+}
+Check(!loop.Breached, "50 breach cycles preserve table clearance and collision");
+var bridge = AtWheel();
+bridge.StartEncounter();
+for (int t = 0; t < 3; ++t) bridge.Step(1, -1, 0, 1, 90);
+Check(bridge.Piloting && bridge.Breached && !bridge.Falling, "Starboard hit leaves helm usable");
+bridge.ToggleHelm();
+bridge.Step(1, 0, -1, 0, 0);
+bridge.Step(.5f, 0, 1, 0, 90);
+Check(bridge.Falling, "Walking forward toward the broken window drops through deck");

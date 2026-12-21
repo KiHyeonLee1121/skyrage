@@ -1,0 +1,126 @@
+using System;
+
+namespace Skyrage
+{
+    // X is starboard, Z is forward. All walkable geometry lives in ship space.
+    // No moving rigidbody or world-space camera corrections are needed.
+    public sealed class FlightModel
+    {
+        public const float HalfWidth = 2.4f, HalfLength = 5.4f, Radius = .27f;
+        public const float BayStart = .95f, BayHalfLength = 1.5f;
+        public const float MinAltitude = 650, MaxAltitude = 1350;
+        public const float Warning = 3f, Recovery = 1.35f;
+        public const float HelmZ = 4.4f;
+        public const float WorldSpan = 640;
+        public const float TableX = 1.72f, TableHalfX = .58f, TableHalfZ = .98f;
+        public const float BunkX = -1.71f, BunkZ = -2.9f, BunkHalfX = .59f, BunkHalfZ = 1.25f;
+
+        public float X { get; private set; }
+        public float Z { get; private set; } = -3.8f;
+        public float Heading { get; private set; }
+        public float Speed { get; private set; } = 11;
+        public float Altitude { get; private set; } = 940;
+        public float East { get; private set; }
+        public float North { get; private set; }
+        public float Bank { get; private set; }
+        public bool Piloting { get; private set; }
+        public bool Breached { get; private set; }
+        public float Countdown { get; private set; }
+        public float FallTime { get; private set; }
+        public bool Falling => FallTime > 0;
+        public bool NearHelm => !Falling && Math.Abs(X) < 1.1f && Z > HelmZ - 1.75f;
+
+        public bool ToggleHelm()
+        {
+            if (!Piloting && !NearHelm) return false;
+            Piloting = !Piloting;
+            X = 0;
+            Z = HelmZ - 1;
+            return true;
+        }
+
+        public bool StartEncounter()
+        {
+            if (Breached || Countdown > 0) return false;
+            Countdown = Warning;
+            return true;
+        }
+
+        public bool Repair()
+        {
+            if (!Breached || Falling) return false;
+            // Do not materialize the table around a player at the edge.
+            if (Inside(X, Z, TableX, 0, TableHalfX, TableHalfZ)) return false;
+            Breached = false;
+            return true;
+        }
+
+        public static float Wrap(float value)
+        {
+            return value - WorldSpan * (float)Math.Floor(value / WorldSpan + .5f);
+        }
+
+        static bool Inside(float x, float z, float cx, float cz, float hx, float hz)
+        {
+            return Math.Abs(x - cx) < hx + Radius && Math.Abs(z - cz) < hz + Radius;
+        }
+
+        bool Blocked(float x, float z)
+        {
+            return Math.Abs(x) > HalfWidth - Radius || Math.Abs(z) > HalfLength - Radius
+                || Inside(x, z, BunkX, BunkZ, BunkHalfX, BunkHalfZ)
+                || Inside(x, z, 0, HelmZ, .62f, .32f)
+                || (!Breached && Inside(x, z, TableX, 0, TableHalfX, TableHalfZ));
+        }
+
+        static float Clamp(float value, float min, float max) => Math.Max(min, Math.Min(value, max));
+
+        // Short steps prevent tunnelling through the floor gap at low frame rates.
+        public void Step(float seconds, float lateral, float forward, float lift, float lookYaw)
+        {
+            if (seconds <= 0 || seconds > 1 || float.IsNaN(seconds)) return;
+            int steps = (int)Math.Ceiling(seconds * 90);
+            float dt = seconds / steps;
+            float angle = lookYaw * (float)Math.PI / 180;
+            float norm = Math.Max(1, (float)Math.Sqrt(lateral * lateral + forward * forward));
+            float dx = (float)(lateral * Math.Cos(angle) + forward * Math.Sin(angle)) / norm;
+            float dz = (float)(forward * Math.Cos(angle) - lateral * Math.Sin(angle)) / norm;
+            for (int i = 0; i < steps; i++)
+            {
+                float turn = Piloting ? lateral : 0;
+                if (Piloting)
+                {
+                    Speed = Clamp(Speed + forward * 7 * dt, 0, 26);
+                    Altitude = Clamp(Altitude + lift * 14 * dt, MinAltitude, MaxAltitude);
+                }
+                Heading = (Heading + turn * 36 * dt + 360) % 360;
+                Bank += (-turn * 6 - Bank) * (3 * dt);
+                double radians = Heading * Math.PI / 180;
+                East = Wrap(East + Speed * dt * (float)Math.Sin(radians));
+                North = Wrap(North + Speed * dt * (float)Math.Cos(radians));
+                if (Countdown > 0)
+                {
+                    Countdown = Math.Max(0, Countdown - dt);
+                    if (Countdown < .0001f) { Countdown = 0; Breached = true; }
+                }
+
+                if (Piloting) continue;
+                if (Falling)
+                {
+                    FallTime += dt;
+                    if (FallTime >= Recovery)
+                    {
+                        X = 0;
+                        Z = -3.8f;
+                        FallTime = 0;
+                        return;
+                    }
+                    continue;
+                }
+                if (!Blocked(X + dx * dt * 3.4f, Z)) X += dx * dt * 3.4f;
+                if (!Blocked(X, Z + dz * dt * 3.4f)) Z += dz * dt * 3.4f;
+                if (Breached && X > BayStart && Math.Abs(Z) < BayHalfLength) FallTime = dt;
+            }
+        }
+    }
+}
