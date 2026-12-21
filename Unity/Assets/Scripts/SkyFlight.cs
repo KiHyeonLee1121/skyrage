@@ -9,6 +9,7 @@ namespace Skyrage
         [SerializeField] Shader cabinShader = null;
         FlightModel flight = new FlightModel();
         CabinArt art;
+        Shipyard yard;
         Transform ship;
         Camera view;
         CabinSound soundscape;
@@ -67,12 +68,47 @@ namespace Skyrage
 
         void OnApplicationFocus(bool focused)
         {
-            if (!focused && started) Pause(true);
+            if (!focused && started && yard == null) Pause(true);
+        }
+
+        void ExitYard(bool launch)
+        {
+            if (launch)
+            {
+                flight = new FlightModel(yard.Plan);
+                art.Fit(ship, flight.Layout);
+                started = true;
+                exterior = wasFalling = false;
+                yaw = pitch = shake = 0;
+            }
+            yard.Close(view);
+            yard = null;
+            Cursor.lockState = started ? CursorLockMode.Locked : CursorLockMode.None;
+            Cursor.visible = !started;
+            paused = false;
+            soundscape.Muted = false;
+            Pose(0);
         }
 
         void Update()
         {
             float dt = Mathf.Min(1f, Time.deltaTime);
+            if (yard != null)
+            {
+                if (Input.GetKeyDown(KeyCode.Return)) ExitYard(true);
+                else if (Input.GetKeyDown(KeyCode.Escape)) ExitYard(false);
+                else yard.UpdateCamera(view);
+                return;
+            }
+            if (!paused && Input.GetKeyDown(KeyCode.G))
+            {
+                yard = new Shipyard(art, flight.Layout);
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                soundscape.Muted = true;
+                yard.UpdateCamera(view);
+                return;
+            }
             if (!started)
             {
                 if (Input.GetKeyDown(KeyCode.Return) || Input.GetMouseButtonDown(0))
@@ -101,14 +137,15 @@ namespace Skyrage
             {
                 yaw = (yaw + Input.GetAxisRaw("Mouse X") * 2.1f) % 360;
                 pitch = Mathf.Clamp(pitch - Input.GetAxisRaw("Mouse Y") * 2.1f, -82, 83);
+                if (Input.GetKeyDown(KeyCode.Q) && flight.SwitchDeck()) yaw = pitch = 0;
                 if (Input.GetKeyDown(KeyCode.E) && flight.ToggleHelm()) yaw = pitch = 0;
-                if (Input.GetKeyDown(KeyCode.F) && !flight.Falling)
+                if (Input.GetKeyDown(KeyCode.F) && !flight.Falling && !flight.Lower)
                 {
                     yaw = Mathf.Atan2(FlightModel.HalfWidth - flight.X, -flight.Z) * Mathf.Rad2Deg;
                     pitch = 9;
                 }
             }
-            if (Input.GetKeyDown(KeyCode.B)) flight.StartEncounter();
+            if (Input.GetKeyDown(KeyCode.B) && (!flight.Lower || exterior)) flight.StartEncounter();
             if (Input.GetKeyDown(KeyCode.R) && flight.Repair()) shake = 0;
             Advance(dt, exterior ? 0 : Key(KeyCode.D) - Key(KeyCode.A),
                         exterior ? 0 : Key(KeyCode.W) - Key(KeyCode.S),
@@ -158,7 +195,7 @@ namespace Skyrage
             {
                 float drop = 6 * flight.FallTime * flight.FallTime;
                 float bump = shake * .12f * Mathf.Sin(clock * 81);
-                view.transform.position = ship.TransformPoint(flight.X, 1.57f - drop + bump, flight.Z);
+                view.transform.position = ship.TransformPoint(flight.X, 1.57f - drop + bump + (flight.Lower ? Blueprint.LowerY : 0), flight.Z);
                 view.transform.rotation = ship.rotation * Quaternion.Euler(pitch + bump * 32, yaw, bump * 55);
             }
             soundscape.SetMix(flight.Speed, exterior || flight.Breached);
@@ -191,34 +228,44 @@ namespace Skyrage
             Matrix4x4 previous = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
             float w = Screen.width / s, h = Screen.height / s;
-            if (!started || paused)
+            if (yard != null)
+            {
+                Panel(new Rect(0, 0, 365, h));
+                Panel(new Rect(375, 16, 620, 44));
+                Panel(new Rect(375, h - 67, 477, 58));
+                yard.Draw(w, h, small, accent);
+            }
+            else if (!started || paused)
             {
                 Panel(new Rect(38, h / 2 - 94, 352, 188));
-                GUI.Label(new Rect(61, h / 2 - 77, 330, 30), "01    /    FLIGHT TEST", accent);
+                GUI.Label(new Rect(61, h / 2 - 77, 330, 30), "02    /    FLIGHT TEST", accent);
                 GUI.Label(new Rect(59, h / 2 - 48, 330, 64), paused ? "PAUSED" : "SKYRAGE", title);
-                GUI.Label(new Rect(61, h / 2 + 40, 330, 34), paused ? "ENTER   Resume" : "ENTER   Board the airship", small);
+                GUI.Label(new Rect(61, h / 2 + 40, 330, 34), paused ? "ENTER   Resume" : "ENTER   Board      G   Shipyard", small);
             }
             else
             {
                 if (!exterior && !flight.Falling) GUI.DrawTexture(new Rect(w / 2 - 2, h / 2 - 2, 4, 4), Texture2D.whiteTexture);
                 Panel(new Rect(24, 22, 365, 76));
-                GUI.Label(new Rect(39, 31, 350, 28), exterior ? "EXTERIOR" : flight.Piloting ? "HELM" : "AUTO   /   CABIN", accent);
+                GUI.Label(new Rect(39, 31, 350, 28), exterior ? "EXTERIOR" : flight.Piloting ? "HELM" : flight.Lower ? "AUTO   /   LOWER DECK" : "AUTO   /   CABIN", accent);
                 GUI.Label(new Rect(39, 61, 350, 28), $"{flight.Altitude:0} m     {flight.Speed:0.0} m/s     HDG  {Mathf.RoundToInt(flight.Heading)%360:000}", small);
                 string status = flight.Falling ? "OVERBOARD  /  Returning to cabin"
                     : flight.Countdown > 0 ? $"STARBOARD   /   Impact in {flight.Countdown:0.0}s"
                     : flight.Breached && !flight.CanRepair ? "Move away from the edge to restore the table"
                     : flight.Breached ? "DECK OPEN   /   R  Restore section"
                     : flight.Piloting ? "E  Release helm  /  Hold course"
+                    : flight.ByHatch ? (flight.Lower ? "Q  Climb to main deck" : "Q  Lower deck   /   Walk forward for helm")
+                    : flight.Lower ? "Return to the aft ladder"
                     : flight.NearHelm ? "E  Take helm" : "Walk forward to the wheel";
                 if (exterior && flight.Countdown == 0 && !flight.Breached) status = "V  Return to cabin";
                 Panel(new Rect(24, h - 90, 890, 69));
                 GUI.Label(new Rect(39, h - 83, 750, 28), status, accent);
                 string controls = exterior ? "Orbit camera"
                     : flight.Piloting ? "W/S  Speed    A/D  Turn    Space/Ctrl  Altitude    E  Exit    F  Window"
-                    : "WASD  Walk    Mouse  Look    F  Face window";
-                if (!flight.Breached && !flight.ShowRival) controls += "     B  Flyby";
+                    : flight.Lower ? "WASD  Walk    Mouse  Look    Q  Aft ladder"
+                    : "WASD  Walk    Mouse  Look    F  Window    Q  Aft ladder";
+                if ((exterior || !flight.Lower) && !flight.Breached && !flight.ShowRival) controls += "     B  Flyby";
                 if (!flight.Falling) controls += "     V  View";
-                GUI.Label(new Rect(39, h - 55, 875, 27), controls + "     Esc  Pause", small);
+                GUI.Label(new Rect(39, h - 55, 875, 27), controls + "     G  Yard    Esc  Pause", small);
             }
             GUI.matrix = previous;
         }
@@ -228,7 +275,7 @@ namespace Skyrage
         [ContextMenu("Check flight scene")]
         void CheckFlightScene()
         {
-            if (!Application.isPlaying || started || !view || !enabled)
+            if (!Application.isPlaying || started || yard != null || !view || !enabled)
             {
                 Debug.LogWarning("Start Play and run this check before boarding.");
                 return;
@@ -272,6 +319,7 @@ namespace Skyrage
 
         void OnDestroy()
         {
+            if (yard != null) yard.Close(view);
             art?.Dispose();
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;

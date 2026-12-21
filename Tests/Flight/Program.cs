@@ -127,3 +127,55 @@ channel.ToggleHelm();
 float held = channel.Heading;
 for (int i = 0; i < 300; i++) channel.Step(1, 0, 0, 0, 0);
 Check(channel.Heading == held, "Autopilot preserves exact heading over five minutes");
+
+var layout = new Draft(Blueprint.Starter);
+Check(layout.Current.Credits == 5600 && layout.Current.Power == 4 && layout.Current.Payload == 1125,
+    "Base hull and starter bunk counted once");
+Check(layout.Edit(4, Part.Drive, true) != null && layout.Current == Blueprint.Starter,
+    "Mirror does not partially replace the fixed bay");
+Check(layout.Edit(6, Part.Drive, false) == null && layout.Current.MaxSpeed == 30, "Drive fitted");
+var installed = layout.Current;
+Check(layout.Edit(7, Part.Lift, false) != null && layout.Current == installed, "Power deficit rejected");
+Check(layout.Edit(10, Part.Generator, true) == null && layout.Current.Power == 11,
+    "Mirrored generators on lower deck");
+Check(layout.Edit(7, Part.Lift, false) == null && layout.Current.Climb == 17, "Lift fitted");
+Check(layout.Edit(12, Part.Drive, false) != null && layout.Current.Credits == 850, "Credits cannot go negative");
+string code = layout.Current.Code;
+var loaded = new Draft(Blueprint.Starter);
+Check(loaded.Load(code) == null && loaded.Current.Code == code && loaded.Current[11] == Part.Generator,
+    "Both decks survive round trip");
+foreach (string invalid in new[] {null, "", "SR2-" + code.Substring(4), code + "!", "SR1-" + new string('?', 14),
+                                  "SR1-.....F........", "SR1-DDDDD.DDDDDDDD"})
+    if (loaded.Load(invalid) == null || loaded.Current.Code != code) throw new Exception("Bad import mutated plan");
+Check(loaded.Undo() && loaded.Current == Blueprint.Starter && loaded.Redo() && loaded.Current.Code == code,
+    "Undo and redo across import");
+Check(loaded.Undo() && loaded.Edit(0, Part.Empty, false) == null && !loaded.Redo() && loaded.Current.Credits == 6000,
+    "Branch after undo clears redo and refunds bunk");
+var greens = new Draft(Blueprint.Starter);
+greens.Edit(2, Part.Fern, true);
+greens.Edit(6, Part.Fern, true);
+Check(greens.Current.Decor == 0 && greens.Current.Credits == 5600 && greens.Edit(1, Part.Fern, false) != null,
+    "Decor has independent budget");
+var cargo = new Draft(Blueprint.Starter);
+cargo.Edit(6, Part.Generator, true);
+cargo.Edit(8, Part.Generator, true);
+Check(cargo.Edit(1, Part.Generator, false) != null && cargo.Current.Payload == 205, "Payload enforced even with funds");
+Check(cargo.Edit(-1, Part.Fern, false) != null && cargo.Edit(14, Part.Lift, false) != null &&
+    cargo.Edit(0, (Part)99, false) != null, "Invalid cells and module types rejected");
+
+var custom = new FlightModel(layout.Current);
+Check(custom.SwitchDeck() && custom.Lower && !custom.ToggleHelm(), "Aft deck transfer");
+custom.Step(1, 1, 0, 0, 0);
+Check(custom.X < .86f, "Lower generator blocks movement");
+custom.Step(.25f, -1, 0, 0, 0);
+custom.Step(1, 0, 1, 0, 0);
+Check(custom.Z < FlightModel.LowerEnd && !custom.SwitchDeck(), "Lower bulkhead and ladder distance");
+custom.Step(1, 0, -1, 0, 0);
+Check(custom.SwitchDeck() && !custom.Lower, "Ladder return");
+for (int i = 0; i < 3; ++i) custom.Step(1, 0, 1, 0, 0);
+Check(custom.ToggleHelm() && !custom.SwitchDeck(), "Central path stays clear");
+for (int i = 0; i < 4; ++i) custom.Step(1, 0, 1, 1, 0);
+Check(custom.Speed == 30 && Math.Abs(custom.Altitude - 1008) < .05f, "Drive and lift change actual flight");
+custom.StartEncounter();
+for (int i = 0; i < 3; ++i) custom.Step(1, 0, 0, 0, 0);
+Check(custom.Repair() && custom.Layout.Code == code, "Repair preserves layout");

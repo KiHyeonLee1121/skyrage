@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Unity/Assets/Scripts/FlightModel.cs" Link="FlightModel.cs" />
+    <Compile Include="../../Unity/Assets/Scripts/Blueprint.cs" Link="Blueprint.cs" />
   </ItemGroup>
 </Project>

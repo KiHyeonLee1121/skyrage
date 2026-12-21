@@ -6,7 +6,7 @@ using static Skyrage.FlightModel;
 namespace Skyrage
 {
     // Procedural blockout. Local +Z is the bow. Share meshes and materials across ships.
-    internal sealed class CabinArt : IDisposable
+    internal sealed partial class CabinArt : IDisposable
     {
         const string Teal = "165052", Trim = "DB962C", Wood = "995733", Pine = "CD8850";
         const string Ink = "23333E", Ivory = "FCE4AD", Red = "B53729", Gold = "FFB23D";
@@ -110,6 +110,8 @@ namespace Skyrage
 
             Envelope(ship, Trim);
             Hull(ship);
+            AddHold(ship);
+            Fit(ship, Blueprint.Starter);
             Bay = Group(ship, "Removable starboard cabin", 0, 0, 0);
             Floor(Bay, BayStart, HalfWidth, -BayHalfLength, BayHalfLength);
             Window(Bay, 1, 0, 2 * BayHalfLength);
@@ -231,14 +233,6 @@ namespace Skyrage
             Piece(p, "Rug", Red, -.12f, .008f, 0, 1.7f, .022f, 4.55f);
             foreach (int side in new[] {-1, 1})
                 Piece(p, "Stripe", Ivory, -.12f + side * .74f, .021f, 0, .06f, .008f, 4.55f);
-            foreach (float y in new[] {.4f, 1.64f})
-            {
-                Piece(p, "Bunk", Wood, BunkX, y, BunkZ, 2 * BunkHalfX, .18f, 2 * BunkHalfZ);
-                Piece(p, "Blanket", "477B75", BunkX, y + .15f, BunkZ, 1.12f, .2f, 2.45f);
-                Piece(p, "Pillow", Ivory, BunkX, y + .32f, BunkZ - .87f, .89f, .17f, .48f);
-            }
-            foreach (float z in new[] {BunkZ - 1.18f, BunkZ + 1.18f})
-                Piece(p, "Bedpost", Wood, -1.18f, 1.2f, z, .11f, 2.42f, .11f);
         }
 
         void Table(Transform p)

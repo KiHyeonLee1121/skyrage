@@ -13,7 +13,20 @@ namespace Skyrage
         public const float HelmZ = 4.4f;
         public const float WorldSpan = 640;
         public const float TableX = 1.72f, TableHalfX = .58f, TableHalfZ = .98f;
-        public const float BunkX = -1.71f, BunkZ = -2.9f, BunkHalfX = .59f, BunkHalfZ = 1.25f;
+        public const float LowerEnd = -1.6f;
+        public Blueprint Layout { get; }
+        public FlightModel(Blueprint layout = null) => Layout = layout ?? Blueprint.Starter;
+        public bool Lower { get; private set; }
+        public bool ByHatch => !Piloting && !Falling && Z < -3.45f && Math.Abs(X) < .8f;
+
+        public bool SwitchDeck()
+        {
+            if (!ByHatch) return false;
+            Lower = !Lower;
+            X = 0;
+            Z = -3.8f;
+            return true;
+        }
 
         public float X { get; private set; }
         public float Z { get; private set; } = -3.8f;
@@ -31,10 +44,10 @@ namespace Skyrage
         public float EncounterTime => (float)encounter;
         public bool ShowRival => encounter >= 0 && encounter < 16;
         public bool CanRepair => Breached && !Falling && !Inside(X, Z, TableX, 0, TableHalfX, TableHalfZ);
-        public bool OverGap => Breached && X > BayStart && Math.Abs(Z) < BayHalfLength;
+        public bool OverGap => !Lower && Breached && X > BayStart && Math.Abs(Z) < BayHalfLength;
         public float FallTime { get; private set; }
         public bool Falling => FallTime > 0;
-        public bool NearHelm => !Falling && Math.Abs(X) <= .85f && Z > HelmZ - 1.75f && Z < HelmZ;
+        public bool NearHelm => !Lower && !Falling && Math.Abs(X) <= .85f && Z > HelmZ - 1.75f && Z < HelmZ;
 
         public bool ToggleHelm()
         {
@@ -73,7 +86,9 @@ namespace Skyrage
         bool Blocked(float x, float z)
         {
             return Math.Abs(x) > HalfWidth - Radius || Math.Abs(z) > HalfLength - Radius
-                || Inside(x, z, BunkX, BunkZ, BunkHalfX, BunkHalfZ)
+                || (z < -5.08f + Radius && Math.Abs(x) < .42f + Radius)
+                || (Lower && z > LowerEnd - Radius)
+                || Layout.Blocked(x, z, Lower)
                 || Inside(x, z, 0, HelmZ, .62f, .32f)
                 || (!Breached && Inside(x, z, TableX, 0, TableHalfX, TableHalfZ));
         }
@@ -95,8 +110,8 @@ namespace Skyrage
                 float turn = Piloting ? lateral : 0;
                 if (Piloting)
                 {
-                    Speed = Clamp(Speed + forward * 7 * dt, 0, 26);
-                    Altitude = Clamp(Altitude + lift * 14 * dt, MinAltitude, MaxAltitude);
+                    Speed = Clamp(Speed + forward * 7 * dt, 0, Layout.MaxSpeed);
+                    Altitude = Clamp(Altitude + lift * Layout.Climb * dt, MinAltitude, MaxAltitude);
                 }
                 if (turn != 0)
                 {
