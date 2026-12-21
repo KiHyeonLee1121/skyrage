@@ -5,7 +5,7 @@ namespace Skyrage
 {
     internal sealed partial class CabinArt
     {
-        Transform fittings;
+        readonly Transform[] fittings = new Transform[Blueprint.Count];
         public static void Remove(Transform root)
         {
             if (!root) return;
@@ -16,9 +16,7 @@ namespace Skyrage
         void AddHold(Transform ship)
         {
             var p = Group(ship, "Lower deck", 0, Blueprint.LowerY, 0);
-            Floor(p, -HalfWidth, HalfWidth, -HalfLength, LowerEnd);
-            foreach (int sign in new[] { -1, 1 })
-                Window(p, sign, (LowerEnd - HalfLength) / 2, HalfLength + LowerEnd);
+            Floor(p, -BayStart, BayStart, -HalfLength, LowerEnd);
             foreach (float z in new[] { -HalfLength, LowerEnd })
             {
                 Piece(p, "Bulkhead", Teal, 0, 1.31f, z, 4.8f, 2.65f, .15f);
@@ -35,12 +33,14 @@ namespace Skyrage
             Bulb(p, 0, 2.27f, -3.5f, 4.5f);
         }
 
-        public void Fit(Transform ship, Blueprint plan)
+        public void Fit(Blueprint plan)
         {
-            Remove(fittings);
-            fittings = Group(ship, "Fittings", 0, 0, 0);
             for (int i = 0; i < Blueprint.Count; i++)
-                Module(fittings, plan[i], i, i < Blueprint.MainSlots ? 0 : Blueprint.LowerY);
+            {
+                Remove(fittings[i]);
+                fittings[i] = Group(Bays[i], "Fittings", 0, 0, 0);
+                Module(fittings[i], plan[i], i, 0);
+            }
         }
 
         void Module(Transform parent, Part part, int cell, float y)

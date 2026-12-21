@@ -1,8 +1,22 @@
 # SKYRAGE
 
-**구름 위에 집을 짓고, 그 집을 타고 공중전에 나선다.**
+**Build a home above the clouds. Fly it into battle.**
 
 ![먹구름 사이를 항해하는 비행선. 선실 창에는 따뜻한 불이 켜져 있고, 구름 뒤로 여러 개의 눈과 촉수가 보인다.](assets/concept/airship.png)
+
+## Flight 03 · Hull damage
+
+[Unity project](Unity) · [Flight guide](docs/flight-test.md) · [Model tests](Tests/Flight) · [한국어](#비행선-설계와-시험-비행)
+
+SKYRAGE is a first-person airship game. Design a cabin, walk to the helm and watch what happens when the floor beneath your kitchen table gives way. The current build is a single-player PC prototype with English menus and a scripted rival flyby.
+
+Open the `Unity/` folder in Unity 6 `6000.0.85f2`, load `Assets/Scenes/Flight.unity` and press Play. **Enter** boards the ship. **G** opens the shipyard.
+
+Walk to the red rug, press **F** to face the kettle, then **B** to start a flyby. After three seconds the window, floor, table and light break away. Press **C** to select another section and repeat, or **R** to restore the selected one. All 14 sections across both decks can break independently. Your saved design stays intact.
+
+## 한국어 소개
+
+**구름 위에 집을 짓고, 그 집을 타고 공중전에 나선다.**
 
 SKYRAGE는 가로로 긴 기낭 아래에 나만의 선실을 짓고, 그 안을 직접 돌아다니며 싸우는 **1인칭 3D 공중 슈팅 액션 게임**입니다. 혼자 조용히 구름 위를 여행하거나 친구들과 한 배에 올라 거대한 크리처를 상대할 수 있습니다. 각자 설계한 비행선을 가져와 서로의 기량을 겨루는 대전도 계획하고 있습니다.
 
@@ -17,6 +31,8 @@ Unity Hub에서 저장소 안의 `Unity/` 폴더를 열고 `Assets/Scenes/Flight
 1. 제목 화면에서는 **Enter**로 바로 탑승해 **WASD**로 걷고 마우스로 둘러봅니다. 앞쪽 조타륜에서 **E**를 눌러 조종합니다.
 2. **W/S**로 속도, **A/D**로 방향, **Space/왼쪽 Ctrl**로 고도를 바꿉니다. 다시 **E**를 누르면 현재 항로를 유지한 채 선실로 돌아갈 수 있습니다.
 3. 중앙 러그에서 **F**로 우측 창가를 바라보고 **B**를 누릅니다. 3초 뒤 식탁과 전등, 바닥이 함께 떨어져 나갑니다. 빈 바닥으로 걸어가면 추락한 뒤 선미로 복귀합니다. 중앙 통로에서 **R**로 구획을 복원합니다.
+
+**C**로 현재 층의 다른 구획을 선택한 뒤 **B**를 누르면 여러 곳을 연달아 파손할 수 있습니다. 추진기와 부양 장치가 떨어져 나가면 해당 성능이 낮아집니다. 발전기가 사라져 전력이 부족해지면 일부 장치가 정지하고, 복구하면 다시 가동됩니다.
 
 선미 사다리 앞에서는 **Q**로 두 층을 오갑니다. 탑승 전에는 [장면 연결 검사](docs/flight-test.md#에디터에서-장면-연결-검사)로 파손과 복구를 점검할 수 있습니다. **V**로 외부 시점을 전환하고 **Esc**로 잠시 멈춥니다.
 
@@ -248,13 +264,13 @@ SKYRAGE에서 가장 중요한 순간은 **내가 꾸민 방의 일부가 눈앞
 
 ## 개발 계획
 
-현재 프로토타입에서 두 층의 모듈을 편집하고 저장한 뒤 직접 탑승할 수 있습니다. 파손 시험은 우측 창가 한 구획에 한정됩니다.
+현재 프로토타입에서 두 층의 모듈을 편집하고 저장한 뒤 직접 탑승할 수 있습니다. 주갑판 10곳과 하부 갑판 4곳에서 각각 파손과 복구를 시험할 수 있습니다.
 
 | 단계 | 구현 및 검증 목표 |
 | --- | --- |
 | 1. 비행과 이동 | Unity 6와 URP로 소형 비행선 한 척을 구성합니다. 선회하거나 고도를 바꿀 때도 플레이어가 선실에서 자연스럽게 이동하는지 확인합니다. |
 | 2. 설계와 저장 | 격자 배치, 층별 보기, 예산 계산, 도면 저장과 불러오기를 구현합니다. |
-| 3. 구획 파괴 | 벽과 바닥이 파손될 때 충돌 영역, 연결된 가구, 조명과 소리가 함께 바뀌도록 합니다. |
+| 3. 구획 파괴 | 14개 구획의 벽과 바닥이 무너지면 충돌 영역, 가구, 조명, 바람 소리와 비행 성능이 함께 바뀝니다. |
 | 4. 온라인 플레이 | 서로 다른 플레이어에게 기체 위치, 탑승자 이동, 파손 상태가 일치하는지 검증합니다. Photon Quantum을 네트워크 기술 후보로 검토합니다. |
 | 5. 환경과 크리처 | 날씨와 고도에 따른 기체 변화와 크라켄 협동전을 구현합니다. 고도와 시간대에 맞춰 세라프, 녹티스, 아우렐리스, 베스퍼가 등장하도록 합니다. |
 | 6. 플랫폼 대응 | 게임패드로 비행과 설계가 모두 가능한지 확인하고, PC와 콘솔의 성능에 맞춰 그래픽을 조정합니다. |

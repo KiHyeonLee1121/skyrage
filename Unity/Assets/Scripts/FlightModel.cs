@@ -4,7 +4,7 @@ namespace Skyrage
 {
     // X is starboard, Z is forward. All walkable geometry lives in ship space.
     // No moving rigidbody or world-space camera corrections are needed.
-    public sealed class FlightModel
+    public sealed partial class FlightModel
     {
         public const float HalfWidth = 2.4f, HalfLength = 5.4f, Radius = .27f;
         public const float BayStart = .95f, BayHalfLength = 1.5f;
@@ -13,9 +13,13 @@ namespace Skyrage
         public const float HelmZ = 4.4f;
         public const float WorldSpan = 640;
         public const float TableX = 1.72f, TableHalfX = .58f, TableHalfZ = .98f;
-        public const float LowerEnd = -1.6f;
+        public const float LowerEnd = -BayHalfLength;
         public Blueprint Layout { get; }
-        public FlightModel(Blueprint layout = null) => Layout = layout ?? Blueprint.Starter;
+        public FlightModel(Blueprint layout = null)
+        {
+            Layout = layout ?? Blueprint.Starter;
+            UpdateEquipment();
+        }
         public bool Lower { get; private set; }
         public bool ByHatch => !Piloting && !Falling && Z < -3.45f && Math.Abs(X) < .8f;
 
@@ -23,6 +27,7 @@ namespace Skyrage
         {
             if (!ByHatch) return false;
             Lower = !Lower;
+            if (Countdown == 0) Selected = Lower ? Blueprint.Count - 1 : Blueprint.Table;
             X = 0;
             Z = -3.8f;
             return true;
@@ -37,14 +42,11 @@ namespace Skyrage
         public float North { get; private set; }
         public float Bank { get; private set; }
         public bool Piloting { get; private set; }
-        public bool Breached { get; private set; }
         // The warning, impact and flyby use one clock. An idle encounter has no clock.
         double encounter = -1;
         public float Countdown => encounter < 0 ? 0 : (float)Math.Max(0, Warning - encounter);
         public float EncounterTime => (float)encounter;
         public bool ShowRival => encounter >= 0 && encounter < 16;
-        public bool CanRepair => Breached && !Falling && !Inside(X, Z, TableX, 0, TableHalfX, TableHalfZ);
-        public bool OverGap => !Lower && Breached && X > BayStart && Math.Abs(Z) < BayHalfLength;
         public float FallTime { get; private set; }
         public bool Falling => FallTime > 0;
         public bool NearHelm => !Lower && !Falling && Math.Abs(X) <= .85f && Z > HelmZ - 1.75f && Z < HelmZ;
@@ -55,21 +57,6 @@ namespace Skyrage
             Piloting = !Piloting;
             X = 0;
             Z = HelmZ - 1;
-            return true;
-        }
-
-        public bool StartEncounter()
-        {
-            if (encounter >= 0) return false;
-            encounter = 0;
-            return true;
-        }
-
-        public bool Repair()
-        {
-            if (!CanRepair) return false;
-            encounter = -1;
-            Breached = false;
             return true;
         }
 
@@ -85,12 +72,12 @@ namespace Skyrage
 
         bool Blocked(float x, float z)
         {
-            return Math.Abs(x) > HalfWidth - Radius || Math.Abs(z) > HalfLength - Radius
+            bool openSide = Broken(Sections.At(x, z, Lower));
+            return (!openSide && Math.Abs(x) > HalfWidth - Radius) || Math.Abs(z) > HalfLength - Radius
                 || (z < -5.08f + Radius && Math.Abs(x) < .42f + Radius)
                 || (Lower && z > LowerEnd - Radius)
-                || Layout.Blocked(x, z, Lower)
-                || Inside(x, z, 0, HelmZ, .62f, .32f)
-                || (!Breached && Inside(x, z, TableX, 0, TableHalfX, TableHalfZ));
+                || Layout.Blocked(x, z, Lower, DamageMask)
+                || Inside(x, z, 0, HelmZ, .62f, .32f);
         }
 
         static float Clamp(float value, float min, float max) => Math.Max(min, Math.Min(value, max));
@@ -110,8 +97,8 @@ namespace Skyrage
                 float turn = Piloting ? lateral : 0;
                 if (Piloting)
                 {
-                    Speed = Clamp(Speed + forward * 7 * dt, 0, Layout.MaxSpeed);
-                    Altitude = Clamp(Altitude + lift * Layout.Climb * dt, MinAltitude, MaxAltitude);
+                    Speed = Clamp(Speed + forward * 7 * dt, 0, MaxSpeed);
+                    Altitude = Clamp(Altitude + lift * Climb * dt, MinAltitude, MaxAltitude);
                 }
                 if (turn != 0)
                 {
@@ -122,13 +109,14 @@ namespace Skyrage
                 double radians = Heading * Math.PI / 180;
                 East = Wrap(East + Speed * dt * (float)Math.Sin(radians));
                 North = Wrap(North + Speed * dt * (float)Math.Cos(radians));
+                if (LastImpact >= 0 && DebrisAge < Warning) DebrisAge += dt;
                 if (encounter >= 0 && encounter < 16)
                 {
                     encounter += dt;
-                    if (!Breached && encounter >= Warning - .000001)
+                    if (!Broken(ImpactSection) && encounter >= Warning - .000001)
                     {
                         encounter = Math.Max(Warning, encounter);
-                        Breached = true;
+                        Impact();
                     }
                 }
 
@@ -136,16 +124,21 @@ namespace Skyrage
                 if (Falling)
                 {
                     FallTime += dt;
-                    if (FallTime >= Recovery)
+                    if (LandBelow() || FallTime >= Recovery)
                     {
-                        X = 0;
-                        Z = -3.8f;
+                        if (FallTime >= Recovery)
+                        {
+                            Lower = false;
+                            X = 0;
+                            Z = -3.8f;
+                        }
                         FallTime = 0;
                         // Finish the flight step without walking on the old input after respawn.
                         dx = dz = 0;
                     }
                     continue;
                 }
+                if (OverGap) { FallTime = dt; continue; }
                 if (!Blocked(X + dx * dt * 3.4f, Z)) X += dx * dt * 3.4f;
                 if (!Blocked(X, Z + dz * dt * 3.4f)) Z += dz * dt * 3.4f;
                 if (OverGap) FallTime = dt;

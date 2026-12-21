@@ -13,11 +13,14 @@ namespace Skyrage
         readonly Dictionary<string, Material> paint = new Dictionary<string, Material>();
         readonly Mesh box, disc, oval;
         readonly Shader shader;
-        public readonly Transform Bay, Propeller, Lamp, Wheel;
+        public readonly Transform Propeller, Lamp, Wheel;
+        public readonly Transform[] Bays = new Transform[Blueprint.Count];
+        public Transform Bay => Bays[Blueprint.Table];
         public readonly Transform Rival, Sky;
         readonly Transform fragments;
-        readonly Transform[] pieces;
-        readonly Vector3[] origins;
+        readonly Transform[] debris = new Transform[Blueprint.Count];
+        readonly Vector3[][] origins = new Vector3[Blueprint.Count][];
+        readonly Light[] fixtures = new Light[Blueprint.Count];
         readonly List<Transform> landmarks = new List<Transform>();
         readonly List<Vector3> positions = new List<Vector3>();
 
@@ -111,28 +114,17 @@ namespace Skyrage
             Envelope(ship, Trim);
             Hull(ship);
             AddHold(ship);
-            Fit(ship, Blueprint.Starter);
-            Bay = Group(ship, "Removable starboard cabin", 0, 0, 0);
-            Floor(Bay, BayStart, HalfWidth, -BayHalfLength, BayHalfLength);
-            Window(Bay, 1, 0, 2 * BayHalfLength);
+            fragments = Group(ship, "Debris", 0, 0, 0);
+            for (int i = 0; i < Bays.Length; i++) BuildSection(ship, i);
+            Fit(Blueprint.Starter);
             Table(Bay);
             Plant(Bay);
             Lamp = Group(Bay, "Pendant", 1.55f, 2.81f, -.7f);
             Piece(Lamp, "Cord", Ink, 0, -.2f, 0, .028f, .4f, .028f);
             Piece(Lamp, "Shade", Trim, 0, -.4f, 0, .38f, .09f, .38f);
             Piece(Lamp, "Glass", Gold, 0, -.55f, 0, .22f, .28f, .22f);
-            Bulb(Lamp, 0, -.77f, 0, 3.7f);
-            // Reuse the original meshes; only the kettle and timbers tumble free.
-            fragments = Group(ship, "Debris", 0, 0, 0);
-            var debris = new List<Transform>();
-            foreach (Transform part in Bay)
-            {
-                if (part.name != "Plank" && part.name != "Red kettle" && part.name != "Sill") continue;
-                var fragment = UnityEngine.Object.Instantiate(part, fragments, false);
-                debris.Add(fragment);
-            }
-            pieces = debris.ToArray();
-            origins = Array.ConvertAll(pieces, t => t.localPosition);
+            fixtures[Blueprint.Table] = Bulb(Lamp, 0, -.77f, 0, 3.7f);
+            for (int i = 0; i < Bays.Length; i++) PrepareDebris(i);
             fragments.gameObject.SetActive(false);
             Bulb(ship, -.65f, 2.37f, -2.9f, 4.6f);
             Wheel = Helm(ship);
@@ -201,15 +193,12 @@ namespace Skyrage
             Piece(p, "Panel", Teal, x, .41f, z, .15f, .88f, length);
             Piece(p, "Sill", Trim, x, .86f, z, .23f, .12f, length);
             Piece(p, "Lintel", Teal, x, 2.63f, z, .15f, .44f, length);
-            // Keep the center of the F-key sightline open during the flyby.
-            if (p != Bay) Piece(p, "Frame", Trim, x, 1.62f, z, .14f, 1.5f, .092f);
+            Piece(p, "Frame", Trim, x, 1.62f, z - length / 2, .14f, 1.5f, .092f);
         }
 
         void Hull(Transform p)
         {
-            Floor(p, -HalfWidth, HalfWidth, -HalfLength, -BayHalfLength);
-            Floor(p, -HalfWidth, HalfWidth, BayHalfLength, HalfLength);
-            Floor(p, -HalfWidth, BayStart, -BayHalfLength, BayHalfLength);
+            Floor(p, -BayStart, BayStart, -HalfLength, HalfLength);
             Piece(p, "Ceiling", Teal, 0, 2.95f, 0, 5, .2f, 11);
             foreach (int side in new[] {-1, 1})
             {
@@ -218,21 +207,17 @@ namespace Skyrage
                     Piece(p, "Post", Trim, side * HalfWidth, 1.4f, z, .21f, 3, .19f);
                     Piece(p, "Rivet", Ink, side * 2.28f, .86f, z, .09f, .09f, .09f);
                 }
-                float outer = HalfLength - BayHalfLength;
-                Window(p, side, BayHalfLength + outer / 2, outer);
-                Window(p, side, -BayHalfLength - outer / 2, outer);
                 Piece(p, "Rafter", Trim, 0, 2.79f, side * BayHalfLength, 4.9f, .15f, .18f);
                 Piece(p, "Bow frame", Trim, side * 1.31f, 1.6f, HalfLength, .13f, 2.4f, .13f);
             }
-            Window(p, -1, 0, BayHalfLength * 2);
             Piece(p, "Bow", Teal, 0, .36f, HalfLength, 4.8f, .8f, .15f);
             Piece(p, "Bow sill", Trim, 0, .8f, HalfLength, 4.8f, .12f, .22f);
             Piece(p, "Stern", Teal, 0, 1.4f, -HalfLength, 4.8f, 2.9f, .16f);
             Piece(p, "Hatch", "426864", 0, 1.11f, -5.26f, 1.65f, 2.25f, .11f);
             Piece(p, "Handle", Trim, .55f, 1.08f, -5.15f, .29f, .09f, .1f);
-            Piece(p, "Rug", Red, -.12f, .008f, 0, 1.7f, .022f, 4.55f);
+            Piece(p, "Rug", Red, 0, .008f, 0, 1.7f, .022f, 4.55f);
             foreach (int side in new[] {-1, 1})
-                Piece(p, "Stripe", Ivory, -.12f + side * .74f, .021f, 0, .06f, .008f, 4.55f);
+                Piece(p, "Stripe", Ivory, side * .74f, .021f, 0, .06f, .008f, 4.55f);
         }
 
         void Table(Transform p)
@@ -306,17 +291,59 @@ namespace Skyrage
             }
         }
 
-        public void ShowDamage(bool broken, float age)
+        void BuildSection(Transform ship, int id)
         {
-            if (Bay.gameObject.activeSelf == broken) Bay.gameObject.SetActive(!broken);
-            bool visible = broken && age < 2.8f;
+            int side = Sections.Side(id);
+            float start = Sections.Start(id), end = Sections.End(id);
+            float z = (start + end) * .5f;
+            var bay = Bays[id] = Group(ship, Sections.Label(id), 0, Sections.Height(id), 0);
+            Floor(bay, side < 0 ? -HalfWidth : BayStart, side < 0 ? -BayStart : HalfWidth, start, end);
+            Window(bay, side, z, end - start);
+            if (id == Blueprint.Table) return;
+            float y = Sections.IsLower(id) ? 2.32f : 2.56f;
+            Piece(bay, "Cage", Ink, side * 2.18f, y, z, .28f, .19f, .46f);
+            Piece(bay, "Lens", Gold, side * 2.02f, y, z, .055f, .13f, .37f);
+            fixtures[id] = Bulb(bay, side * 1.91f, y - .12f, z, 2.55f);
+            fixtures[id].intensity = 1.6f;
+        }
+
+        void PrepareDebris(int id)
+        {
+            var group = debris[id] = Group(fragments, Sections.Label(id), 0, Sections.Height(id), 0);
+            var points = new List<Vector3>();
+            foreach (Transform part in Bays[id])
+            {
+                if (part.name != "Plank" && part.name != "Red kettle" && part.name != "Sill") continue;
+                UnityEngine.Object.Instantiate(part, group, false);
+                points.Add(part.localPosition);
+            }
+            origins[id] = points.ToArray();
+            group.gameObject.SetActive(false);
+        }
+
+        public void ShowDamage(FlightModel flight)
+        {
+            int id = flight.LastImpact;
+            float age = flight.DebrisAge;
+            bool visible = flight.Broken(id) && age >= 0 && age < 2.8f;
+            for (int i = 0; i < Bays.Length; i++)
+            {
+                bool broken = flight.Broken(i);
+                if (Bays[i].gameObject.activeSelf == broken) Bays[i].gameObject.SetActive(!broken);
+                bool moving = visible && i == id;
+                if (debris[i].gameObject.activeSelf != moving) debris[i].gameObject.SetActive(moving);
+                bool online = flight.Powered(i);
+                if (fixtures[i].enabled != online) fixtures[i].enabled = online;
+            }
             if (fragments.gameObject.activeSelf != visible) fragments.gameObject.SetActive(visible);
             if (!visible) return;
-            for (int i = 0; i < pieces.Length; ++i)
+            int side = Sections.Side(id);
+            for (int i = 0; i < origins[id].Length; ++i)
             {
-                var velocity = new Vector3(2 + i % 4, 1 + i % 3, (i % 5 - 2) * .87f);
-                pieces[i].localPosition = origins[i] + age * velocity + Vector3.down * (4.9f * age * age);
-                pieces[i].localRotation = Quaternion.Euler((60 + i * 21) * age, 0, (i % 2 == 0 ? 97 : -112) * age);
+                var piece = debris[id].GetChild(i);
+                var velocity = new Vector3(side * (2 + i % 4), 1 + i % 3, (i % 5 - 2) * .87f);
+                piece.localPosition = origins[id][i] + age * velocity + Vector3.down * (4.9f * age * age);
+                piece.localRotation = Quaternion.Euler((60 + i * 21) * age, 0, side * (i % 2 == 0 ? 97 : -112) * age);
             }
         }
 

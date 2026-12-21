@@ -44,14 +44,19 @@ namespace Skyrage
             return source;
         }
 
-        public void SetMix(float velocity, bool open)
+        public void SetMix(float velocity, float exposure, float pan)
         {
             engine.pitch = 1 + velocity / 31f;
-            float targetWind = open ? .185f : .027f;
+            float targetWind = Mathf.Lerp(.027f, .185f, exposure);
+            wind.panStereo = Mathf.MoveTowards(wind.panStereo, pan, Time.deltaTime * 3);
             wind.volume = Mathf.MoveTowards(wind.volume, targetWind, Time.deltaTime * .65f);
         }
 
-        public void Impact() => impact.Play();
+        public void Impact(float pan)
+        {
+            impact.panStereo = pan;
+            impact.Play();
+        }
 
         void OnDestroy()
         {

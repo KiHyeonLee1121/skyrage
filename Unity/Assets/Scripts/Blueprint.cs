@@ -9,6 +9,7 @@ namespace Skyrage
     public sealed class Blueprint
     {
         public const int MainSlots = 10, Count = 14, Table = 5;
+        public const int BasePower = 4, BaseSpeed = 26, BaseClimb = 14, DriveBonus = 4, LiftBonus = 3;
         public const int Budget = 10000, DecorBudget = 600, Capacity = 1200;
         public const float Offset = 1.71f, HalfX = .59f, HalfZ = .70f, LowerY = -2.8f;
         const string Prefix = "SR1-";
@@ -22,9 +23,9 @@ namespace Skyrage
         public int Credits { get; } = Budget - 4000;
         public int Decor { get; } = DecorBudget;
         public int Payload { get; } = Capacity;
-        public int Power { get; } = 4;
-        public int MaxSpeed { get; } = 26;
-        public int Climb { get; } = 14;
+        public int Power { get; } = BasePower;
+        public int MaxSpeed { get; } = BaseSpeed;
+        public int Climb { get; } = BaseClimb;
         public string Code => Prefix + cells;
         public Part this[int index] => (Part)Codes.IndexOf(cells[index]);
         public static float X(int index) => (index & 1) == 0 ? -Offset : Offset;
@@ -43,8 +44,8 @@ namespace Skyrage
                 else Credits -= Price(part);
                 Payload -= Weight(part);
                 Power += Watts(part);
-                if (part == Part.Drive) MaxSpeed += 4;
-                if (part == Part.Lift) Climb += 3;
+                if (part == Part.Drive) MaxSpeed += DriveBonus;
+                if (part == Part.Lift) Climb += LiftBonus;
             }
         }
 
@@ -78,14 +79,19 @@ namespace Skyrage
             return Parse(Prefix + new string(draft), out next);
         }
 
-        public bool Blocked(float x, float z, bool lower)
+        public bool Occupies(int i, float x, float z)
+        {
+            if (i == Table)
+                return Math.Abs(x - FlightModel.TableX) < FlightModel.TableHalfX + FlightModel.Radius &&
+                       Math.Abs(z) < FlightModel.TableHalfZ + FlightModel.Radius;
+            return this[i] != Part.Empty && Math.Abs(x - X(i)) < HalfX + FlightModel.Radius &&
+                   Math.Abs(z - Z(i)) < HalfZ + FlightModel.Radius;
+        }
+
+        public bool Blocked(float x, float z, bool lower, int damageMask = 0)
         {
             for (int i = lower ? MainSlots : 0; i < (lower ? Count : MainSlots); i++)
-            {
-                if (this[i] == Part.Empty) continue;
-                if (Math.Abs(x - X(i)) < HalfX + FlightModel.Radius &&
-                    Math.Abs(z - Z(i)) < HalfZ + FlightModel.Radius) return true;
-            }
+                if ((damageMask & (1 << i)) == 0 && Occupies(i, x, z)) return true;
             return false;
         }
     }

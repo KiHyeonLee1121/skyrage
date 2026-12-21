@@ -179,3 +179,99 @@ Check(custom.Speed == 30 && Math.Abs(custom.Altitude - 1008) < .05f, "Drive and 
 custom.StartEncounter();
 for (int i = 0; i < 3; ++i) custom.Step(1, 0, 0, 0, 0);
 Check(custom.Repair() && custom.Layout.Code == code, "Repair preserves layout");
+
+// Phase 3: exercise the same timed impact and recovery path used in Play mode.
+static void Hit(FlightModel model, int id)
+{
+    if (!model.SelectSection(id) || !model.StartEncounter()) throw new Exception($"Cannot hit {id}");
+    for (int i = 0; i < 3; ++i) model.Step(1, 0, 0, 0, 0);
+    if (!model.Broken(id)) throw new Exception($"Missed section {id}");
+}
+
+var hull = new FlightModel();
+Check(!hull.SelectSection(-1) && !hull.SelectSection(14) && hull.Selected == Blueprint.Table,
+    "Invalid selection leaves galley selected");
+Check(hull.StartEncounter() && !hull.SelectSection(0) && hull.Selected == Blueprint.Table,
+    "Cannot redirect a pending impact");
+for (int i = 0; i < 3; ++i) hull.Step(1, 0, 0, 0, 0);
+float nearWind = hull.WindExposure(out float side);
+Check(side > 0 && nearWind > 0 && hull.SwitchDeck() && hull.WindExposure(out _) < nearWind,
+    "Starboard wind is muffled below");
+hull.CycleSection();
+Check(hull.Selected == Blueprint.MainSlots && hull.SwitchDeck(), "Cycle stays on the current deck");
+for (int i = 0; i < Blueprint.Count; i++)
+{
+    if (Sections.At(Blueprint.X(i), Blueprint.Z(i), Sections.IsLower(i)) != i)
+        throw new Exception("Mismatched section and slot");
+    if (i != Blueprint.Table) Hit(hull, i);
+    if (hull.StartEncounter()) throw new Exception("Duplicate damage");
+}
+Check(hull.DamageCount == 14 && hull.DamageMask == (1 << 14) - 1, "Independent damage across all 14 sections");
+Check(hull.SwitchDeck() && hull.SwitchDeck() && !hull.OverGap, "Ladder remains accessible");
+for (int i = 0; i < 3; i++) hull.Step(1, 0, 1, 0, 0);
+Check(hull.ToggleHelm() && !hull.Falling, "Intact central spine reaches helm with every side missing");
+for (int i = Blueprint.Count - 1; i >= 0; --i)
+{
+    if (!hull.SelectSection(i) || !hull.Repair() || hull.DamageCount != i || hull.Repair())
+        throw new Exception("Section restore changed another slot");
+}
+Check(hull.DamageMask == 0 && hull.WindExposure(out _) == 0 && !hull.Breached, "Final repair seals cabin");
+
+var port = new FlightModel();
+Hit(port, 0);
+Check(port.WindExposure(out side) > 0 && side < 0, "Port opening pans left");
+port.Step(.26f, -1, 0, 0, 0);
+Check(port.X < -.85f && !port.Falling && !port.Repair(), "Cannot restore a bunk onto the player");
+port.Step(.05f, -1, 0, 0, 0);
+Check(port.Falling && !port.StartEncounter() && !port.SwitchDeck(), "Port floor is missing");
+port.Step(.72f, 0, 0, 0, 0);
+Check(port.Lower && !port.Falling && port.Repair(), "Intact lower deck catches fall and allows overhead repair");
+var stacked = new FlightModel();
+Hit(stacked, 11);
+Hit(stacked, 1);
+stacked.Step(.5f, 1, 0, 0, 0);
+stacked.Step(.65f, 0, 0, 0, 0);
+Check(stacked.Falling && !stacked.Lower, "Aligned openings fall through both levels");
+stacked.Step(.6f, 0, 0, 0, 0);
+Check(!stacked.Falling && !stacked.Lower && stacked.X == 0 && stacked.DamageCount == 2,
+    "Recovery returns to the safe aisle without repairing holes");
+var below = new FlightModel();
+below.SwitchDeck();
+below.Step(.5f, 1, 0, 0, 0);
+Hit(below, 11);
+Check(below.Falling && !below.CanRepair, "Stationary player falls when the lower floor breaks");
+var landing = new FlightModel(layout.Current);
+Hit(landing, 1);
+landing.Step(.5f, 1, 0, 0, 0);
+landing.Step(.6f, 0, 0, 0, 0);
+Check(landing.Lower && landing.X == 0 && !landing.Falling, "Occupied landing redirects to clear lower aisle");
+
+var engines = new FlightModel(layout.Current);
+for (int i = 0; i < 3; ++i) engines.Step(1, 0, 1, 0, 0);
+engines.ToggleHelm();
+for (int i = 0; i < 4; ++i) engines.Step(1, 0, 1, 0, 0);
+Hit(engines, 10);
+Check(engines.MaxSpeed == 30 && engines.Climb == 17 && engines.Offline == 0,
+    "Redundant generator covers lost generation");
+Hit(engines, 11);
+Check(engines.Speed == 30 && engines.Climb == 14 && engines.Offline == 1 && engines.Powered(6)
+    && !engines.Powered(7), "Shortage sheds the later module");
+Hit(engines, 6);
+Check(engines.Speed == 26 && engines.Climb == 17 && engines.Offline == 0,
+    "Destroyed drive caps cruise speed and releases power to the surviving lift");
+Check(engines.Repair() && engines.Offline == 1 && engines.MaxSpeed == 30,
+    "Reconnecting the drive restores slot priority");
+Check(engines.SelectSection(10) && engines.Repair() && engines.Offline == 0 && engines.Climb == 17
+    && engines.Layout.Code == code, "Generator repair reactivates the lift without editing the blueprint");
+Hit(engines, 7);
+Check(engines.Climb == 14 && engines.Repair() && engines.Climb == 17, "Lift bonus follows its section");
+
+var quick = new FlightModel();
+Hit(quick, Blueprint.Table);
+quick.CycleSection();
+Check(quick.StartEncounter() && quick.LastImpact == Blueprint.Table && quick.ImpactSection == 6,
+    "Next approach leaves previous debris on the correct side");
+quick.Step(.5f, 0, 0, 0, 0);
+Check(Math.Abs(quick.DebrisAge - .5f) < .001f && !quick.Repair(), "Debris outlives its flyby");
+Check(Sections.At(1, FlightModel.LowerEnd, true) == -1 &&
+    Sections.At(FlightModel.BayStart, 0, false) == -1, "Section lookup respects bulkhead and aisle");

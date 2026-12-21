@@ -76,7 +76,7 @@ namespace Skyrage
             if (launch)
             {
                 flight = new FlightModel(yard.Plan);
-                art.Fit(ship, flight.Layout);
+                art.Fit(flight.Layout);
                 started = true;
                 exterior = wasFalling = false;
                 yaw = pitch = shake = 0;
@@ -133,19 +133,24 @@ namespace Skyrage
             }
             clock += dt;
             if (Input.GetKeyDown(KeyCode.V) && !flight.Falling) exterior = !exterior;
+            if (Input.GetKeyDown(KeyCode.C)) flight.CycleSection();
             if (!exterior)
             {
                 yaw = (yaw + Input.GetAxisRaw("Mouse X") * 2.1f) % 360;
                 pitch = Mathf.Clamp(pitch - Input.GetAxisRaw("Mouse Y") * 2.1f, -82, 83);
                 if (Input.GetKeyDown(KeyCode.Q) && flight.SwitchDeck()) yaw = pitch = 0;
                 if (Input.GetKeyDown(KeyCode.E) && flight.ToggleHelm()) yaw = pitch = 0;
-                if (Input.GetKeyDown(KeyCode.F) && !flight.Falling && !flight.Lower)
+                if (Input.GetKeyDown(KeyCode.F) && !flight.Falling)
                 {
-                    yaw = Mathf.Atan2(FlightModel.HalfWidth - flight.X, -flight.Z) * Mathf.Rad2Deg;
-                    pitch = 9;
+                    int id = flight.Selected;
+                    float dx = Sections.Side(id) * FlightModel.HalfWidth - flight.X;
+                    float dz = Blueprint.Z(id) - flight.Z;
+                    float dy = .42f + (flight.Lower ? Blueprint.LowerY : 0) - Sections.Height(id);
+                    yaw = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+                    pitch = Mathf.Clamp(Mathf.Atan2(dy, Mathf.Sqrt(dx*dx + dz*dz)) * Mathf.Rad2Deg, -82, 83);
                 }
             }
-            if (Input.GetKeyDown(KeyCode.B) && (!flight.Lower || exterior)) flight.StartEncounter();
+            if (Input.GetKeyDown(KeyCode.B)) flight.StartEncounter();
             if (Input.GetKeyDown(KeyCode.R) && flight.Repair()) shake = 0;
             Advance(dt, exterior ? 0 : Key(KeyCode.D) - Key(KeyCode.A),
                         exterior ? 0 : Key(KeyCode.W) - Key(KeyCode.S),
@@ -154,12 +159,12 @@ namespace Skyrage
 
         void Advance(float dt, float lateral, float forward, float lift)
         {
-            bool intact = !flight.Breached;
+            int previousDamage = flight.DamageMask;
             flight.Step(dt, lateral, forward, lift, yaw);
-            if (intact && flight.Breached)
+            if (previousDamage != flight.DamageMask)
             {
                 shake = .48f;
-                soundscape.Impact();
+                soundscape.Impact(Sections.Side(flight.ImpactSection) * .45f * Mathf.Cos(yaw * Mathf.Deg2Rad));
             }
             if (wasFalling && !flight.Falling) yaw = pitch = 0;
             wasFalling = flight.Falling;
@@ -172,7 +177,7 @@ namespace Skyrage
             ship.localRotation = Quaternion.Euler(.55f * Mathf.Sin(clock), flight.Heading,
                                                   flight.Bank + .9f * Mathf.Sin(clock * .65f));
             art.MoveSky(flight);
-            art.ShowDamage(flight.Breached, Mathf.Max(0, flight.EncounterTime - FlightModel.Warning));
+            art.ShowDamage(flight);
             art.Wheel.localRotation = Quaternion.Euler(0, 0, flight.Bank * 13);
             art.Lamp.localRotation = Quaternion.Euler(0, 0, -flight.Bank * 1.35f + 3 * Mathf.Sin(clock));
             art.Propeller.Rotate(0, 0, dt * (90 + 29 * flight.Speed));
@@ -181,7 +186,9 @@ namespace Skyrage
             {
                 float t = flight.EncounterTime - FlightModel.Warning;
                 // Leave clearance for the 18 m observation orbit and the rival envelope.
-                art.Rival.position = ship.TransformPoint(26 + t * t * 1.65f, -2 + Mathf.Sin(t), 1 + t * 3);
+                int id = flight.ImpactSection;
+                art.Rival.position = ship.TransformPoint(Sections.Side(id) * (26 + t * t * 1.65f),
+                    Sections.Height(id) - 2 + Mathf.Sin(t), Blueprint.Z(id) + 1 + t * 3);
                 art.Rival.rotation = ship.rotation * Quaternion.Euler(0, 16, -4);
             }
             shake = Mathf.Max(0, shake - dt);
@@ -198,7 +205,9 @@ namespace Skyrage
                 view.transform.position = ship.TransformPoint(flight.X, 1.57f - drop + bump + (flight.Lower ? Blueprint.LowerY : 0), flight.Z);
                 view.transform.rotation = ship.rotation * Quaternion.Euler(pitch + bump * 32, yaw, bump * 55);
             }
-            soundscape.SetMix(flight.Speed, exterior || flight.Breached);
+            float exposure = flight.WindExposure(out float pan);
+            soundscape.SetMix(flight.Speed, exterior || flight.Falling ? 1 : exposure,
+                exterior ? 0 : pan * Mathf.Cos(yaw * Mathf.Deg2Rad));
         }
 
         GUIStyle Style(int size, Color color)
@@ -238,7 +247,7 @@ namespace Skyrage
             else if (!started || paused)
             {
                 Panel(new Rect(38, h / 2 - 94, 352, 188));
-                GUI.Label(new Rect(61, h / 2 - 77, 330, 30), "02    /    FLIGHT TEST", accent);
+                GUI.Label(new Rect(61, h / 2 - 77, 330, 30), "03    /    HULL TEST", accent);
                 GUI.Label(new Rect(59, h / 2 - 48, 330, 64), paused ? "PAUSED" : "SKYRAGE", title);
                 GUI.Label(new Rect(61, h / 2 + 40, 330, 34), paused ? "ENTER   Resume" : "ENTER   Board      G   Shipyard", small);
             }
@@ -248,26 +257,54 @@ namespace Skyrage
                 Panel(new Rect(24, 22, 365, 76));
                 GUI.Label(new Rect(39, 31, 350, 28), exterior ? "EXTERIOR" : flight.Piloting ? "HELM" : flight.Lower ? "AUTO   /   LOWER DECK" : "AUTO   /   CABIN", accent);
                 GUI.Label(new Rect(39, 61, 350, 28), $"{flight.Altitude:0} m     {flight.Speed:0.0} m/s     HDG  {Mathf.RoundToInt(flight.Heading)%360:000}", small);
-                string status = flight.Falling ? "OVERBOARD  /  Returning to cabin"
-                    : flight.Countdown > 0 ? $"STARBOARD   /   Impact in {flight.Countdown:0.0}s"
-                    : flight.Breached && !flight.CanRepair ? "Move away from the edge to restore the table"
-                    : flight.Breached ? "DECK OPEN   /   R  Restore section"
+                DrawSections(w);
+                string status = flight.Falling ? "FALLING"
+                    : flight.Countdown > 0 ? $"{Sections.Label(flight.ImpactSection)}   /   Impact in {flight.Countdown:0.0}s"
+                    : flight.Broken(flight.Selected) && !flight.CanRepair ? "Step clear of the furniture before restoring this section"
+                    : flight.Broken(flight.Selected) ? "OPEN   /   R  Restore selected section"
+                    : exterior ? "V  Return to cabin"
                     : flight.Piloting ? "E  Release helm  /  Hold course"
                     : flight.ByHatch ? (flight.Lower ? "Q  Climb to main deck" : "Q  Lower deck   /   Walk forward for helm")
                     : flight.Lower ? "Return to the aft ladder"
                     : flight.NearHelm ? "E  Take helm" : "Walk forward to the wheel";
-                if (exterior && flight.Countdown == 0 && !flight.Breached) status = "V  Return to cabin";
-                Panel(new Rect(24, h - 90, 890, 69));
-                GUI.Label(new Rect(39, h - 83, 750, 28), status, accent);
+                Panel(new Rect(24, h - 90, 992, 69));
+                GUI.Label(new Rect(39, h - 83, 965, 28), status, accent);
                 string controls = exterior ? "Orbit camera"
-                    : flight.Piloting ? "W/S  Speed    A/D  Turn    Space/Ctrl  Altitude    E  Exit    F  Window"
-                    : flight.Lower ? "WASD  Walk    Mouse  Look    Q  Aft ladder"
-                    : "WASD  Walk    Mouse  Look    F  Window    Q  Aft ladder";
-                if ((exterior || !flight.Lower) && !flight.Breached && !flight.ShowRival) controls += "     B  Flyby";
-                if (!flight.Falling) controls += "     V  View";
-                GUI.Label(new Rect(39, h - 55, 875, 27), controls + "     G  Yard    Esc  Pause", small);
+                    : flight.Piloting ? "W/S  Speed    A/D  Turn    Space/Ctrl  Altitude    E  Exit"
+                    : "WASD  Walk    Mouse  Look    Q  Aft ladder";
+                if (!exterior) controls += "    F  Focus";
+                if (!flight.Falling) controls += "    V  View";
+                GUI.Label(new Rect(39, h - 55, 970, 27), controls + "    G  Yard    Esc  Pause", small);
             }
             GUI.matrix = previous;
+        }
+
+        void DrawSections(float w)
+        {
+            float left = w - 283;
+            int id = flight.Selected;
+            Panel(new Rect(left, 22, 259, 203));
+            GUI.Label(new Rect(left + 13, 30, 242, 28), Sections.Label(id), accent);
+            string fitting = id == Blueprint.Table ? "Galley" :
+                flight.Layout[id] == Part.Empty ? "Window" : flight.Layout[id].ToString();
+            string state = flight.Broken(id) ? "OPEN" : flight.Countdown > 0 ? "WARNING" :
+                flight.Powered(id) ? "INTACT" : "NO POWER";
+            GUI.Label(new Rect(left + 13, 59, 230, 25), fitting + "   /   " + state, small);
+            // Port above starboard. Both decks run aft to bow from left to right.
+            for (int i = 0; i < Blueprint.Count; i++)
+            {
+                float x = left + 15 + i % Blueprint.MainSlots / 2 * 31 + (Sections.IsLower(i) ? 166 : 0);
+                float y = 94 + (i % 2) * 21;
+                if (i == id) GUI.DrawTexture(new Rect(x - 3, y - 3, 31, 21), Texture2D.whiteTexture);
+                GUI.color = flight.Broken(i) ? new Color(.95f, .28f, .19f)
+                    : i == id && flight.Countdown > 0 ? new Color(1, .7f, .2f)
+                    : flight.Powered(i) ? new Color(.28f, .71f, .64f) : Color.gray;
+                GUI.DrawTexture(new Rect(x, y, 25, 15), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+            }
+            GUI.Label(new Rect(left + 13, 137, 235, 26), $"Open  {flight.DamageCount}     Offline  {flight.Offline}", small);
+            string hint = flight.Countdown > 0 ? "Impact pending" : flight.Broken(id) ? "R  Restore" : "B  Flyby";
+            GUI.Label(new Rect(left + 13, 170, 239, 28), "C  Next     " + hint, small);
         }
 
 #if UNITY_EDITOR
@@ -302,7 +339,23 @@ namespace Skyrage
                 for (int i = 0; i < 60; i++) Advance(1f / 60, 0, 0, 0);
                 Require(flight.Breached && !kettle.gameObject.activeInHierarchy
                     && !bulb.isActiveAndEnabled && debris.gameObject.activeInHierarchy, "Impact");
-                Require(flight.Repair(), "Cannot repair");
+                Require(flight.SelectSection(0) && flight.StartEncounter(), "Port encounter");
+                for (int i = 0; i < 180; i++) Advance(1f / 60, 0, 0, 0);
+                var bunk = art.Bays[0].Find("Fittings/Bunk");
+                Require(bunk && !bunk.gameObject.activeInHierarchy && flight.DamageCount == 2, "Port bunk");
+                Require(flight.Repair(), "Cannot restore port");
+                Pose(0);
+                Require(bunk.gameObject.activeInHierarchy && !bulb.isActiveAndEnabled, "Independent repairs");
+                Require(flight.SelectSection(Blueprint.Table) && flight.Repair(), "Cannot repair");
+                for (int i = 0; i < Blueprint.Count; i++)
+                {
+                    Require(flight.SelectSection(i) && flight.StartEncounter(), "Section " + i);
+                    for (int t = 0; t < 3; t++) Advance(1, 0, 0, 0);
+                    Require(!art.Bays[i].gameObject.activeSelf && debris.gameObject.activeSelf, "Missing breach " + i);
+                    Require(flight.Repair(), "Restore section " + i);
+                    Pose(0);
+                    Require(art.Bays[i].gameObject.activeSelf && !debris.gameObject.activeSelf, "Stale debris " + i);
+                }
                 Pose(0);
                 Require(kettle.gameObject.activeInHierarchy && bulb.isActiveAndEnabled
                     && !debris.gameObject.activeInHierarchy && !art.Rival.gameObject.activeInHierarchy, "Restore");
